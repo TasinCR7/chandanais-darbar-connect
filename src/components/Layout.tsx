@@ -49,7 +49,7 @@ const navLinks = [
   { path: "/gallery", label: "গ্যালারি" },
   { path: "/notices", label: "নোটিশ" },
   { path: "/committee", label: "কমিটি" },
-  { path: "/certificates", label: "স্বেচ্ছাসেবক সনদ" },
+  { path: "/certificates", label: "সনদ যাচাই" },
   { path: "/contact", label: "যোগাযোগ" },
   { path: "/finance", label: "অর্থ সংগ্রহ ও ফাইন্যান্স" },
   { path: "/transparency", label: "তহবিল স্বচ্ছতা" },

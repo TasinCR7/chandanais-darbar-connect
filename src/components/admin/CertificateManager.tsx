@@ -12,6 +12,8 @@ import {
   XCircle,
   ExternalLink,
   Loader2,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
@@ -20,9 +22,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { VolunteerCertificateTemplate } from "@/components/VolunteerCertificateTemplate";
+import { CertificatePreviewFrame } from "@/components/CertificatePreviewFrame";
 import { normalizePhoneNumber } from "@/utils/phoneUtils";
 import {
   createEmptyCertificate,
+  DEFAULT_SIGNATORY_NAME,
+  DEFAULT_SIGNATORY_NAME_EN,
+  DEFAULT_SIGNATORY_TITLE,
+  DEFAULT_SIGNATORY_TITLE_EN,
   downloadCertificatePDF,
   downloadCertificatePNG,
   EVENT_PRESETS,
@@ -41,9 +48,12 @@ const CertificateManager: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState("");
   const [form, setForm] = useState<VolunteerCertificate>(createEmptyCertificate);
+  const [showLivePreview, setShowLivePreview] = useState(true);
+  const [draftExporting, setDraftExporting] = useState<"pdf" | "png" | null>(null);
   const [exportCert, setExportCert] = useState<VolunteerCertificate | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
-  const exportRef = useRef<HTMLDivElement>(null);
+  const previewExportRef = useRef<HTMLDivElement>(null);
+  const listExportRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
 
   const fetchCertificates = async () => {
@@ -70,6 +80,42 @@ const CertificateManager: React.FC = () => {
     fetchCertificates();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const handleLanguageSwitch = (nextLang: CertificateLanguage) => {
+    setForm((prev) => {
+      const toEn = nextLang === "en";
+      const fromRoles = toEn ? VOLUNTEER_ROLE_PRESETS : VOLUNTEER_ROLE_PRESETS_EN;
+      const toRoles = toEn ? VOLUNTEER_ROLE_PRESETS_EN : VOLUNTEER_ROLE_PRESETS;
+      const fromEvents = toEn ? EVENT_PRESETS : EVENT_PRESETS_EN;
+      const toEvents = toEn ? EVENT_PRESETS_EN : EVENT_PRESETS;
+
+      const roleIdx = fromRoles.indexOf(prev.role_title);
+      const eventIdx = fromEvents.indexOf(prev.event_name);
+
+      const nextSignatoryName =
+        prev.signatory_name === (toEn ? DEFAULT_SIGNATORY_NAME : DEFAULT_SIGNATORY_NAME_EN)
+          ? toEn
+            ? DEFAULT_SIGNATORY_NAME_EN
+            : DEFAULT_SIGNATORY_NAME
+          : prev.signatory_name;
+
+      const nextSignatoryTitle =
+        prev.signatory_title === (toEn ? DEFAULT_SIGNATORY_TITLE : DEFAULT_SIGNATORY_TITLE_EN)
+          ? toEn
+            ? DEFAULT_SIGNATORY_TITLE_EN
+            : DEFAULT_SIGNATORY_TITLE
+          : prev.signatory_title;
+
+      return {
+        ...prev,
+        language: nextLang,
+        role_title: roleIdx >= 0 ? toRoles[roleIdx] : prev.role_title,
+        event_name: eventIdx >= 0 ? toEvents[eventIdx] : prev.event_name,
+        signatory_name: nextSignatoryName,
+        signatory_title: nextSignatoryTitle,
+      };
+    });
+  };
 
   const handleIssue = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -98,7 +144,7 @@ const CertificateManager: React.FC = () => {
         issue_date: form.issue_date,
         signatory_name: form.signatory_name.trim(),
         signatory_title: form.signatory_title.trim(),
-        language: form.language || "bn",
+        language: form.language || "bilingual",
         status: "active",
         created_by: userData.user?.id ?? null,
       };
@@ -110,7 +156,7 @@ const CertificateManager: React.FC = () => {
         title: "সনদ ইস্যু সফল হয়েছে",
         description: `${payload.volunteer_name} — ${payload.certificate_code}`,
       });
-      setForm(createEmptyCertificate());
+      setForm(createEmptyCertificate(form.language || "bilingual"));
       await fetchCertificates();
     } catch (err: any) {
       toast({
@@ -123,17 +169,42 @@ const CertificateManager: React.FC = () => {
     }
   };
 
+  const handleDraftExport = async (type: "pdf" | "png") => {
+    if (!form.volunteer_name.trim()) {
+      toast({
+        title: "নাম আবশ্যক",
+        description: "ডাউনলোড করতে আগে স্বেচ্ছাসেবকের নাম লিখুন।",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (!previewExportRef.current) return;
+    setDraftExporting(type);
+    try {
+      if (type === "pdf") {
+        await downloadCertificatePDF(previewExportRef.current, form);
+      } else {
+        await downloadCertificatePNG(previewExportRef.current, form);
+      }
+      toast({ title: type === "pdf" ? "PDF ডাউনলোড হয়েছে" : "PNG ডাউনলোড হয়েছে" });
+    } catch (err) {
+      console.error("Draft export error:", err);
+      toast({ title: "ডাউনলোড ব্যর্থ", variant: "destructive" });
+    } finally {
+      setDraftExporting(null);
+    }
+  };
+
   const triggerDownload = async (cert: VolunteerCertificate, type: "pdf" | "png") => {
     setExportCert(cert);
     setBusyId(`${cert.certificate_code}-${type}`);
-    // Wait a tick for hidden template + QR to mount & render
     await new Promise((r) => setTimeout(r, 250));
     try {
-      if (!exportRef.current) throw new Error("Template not ready");
+      if (!listExportRef.current) throw new Error("Template not ready");
       if (type === "pdf") {
-        await downloadCertificatePDF(exportRef.current, cert);
+        await downloadCertificatePDF(listExportRef.current, cert);
       } else {
-        await downloadCertificatePNG(exportRef.current, cert);
+        await downloadCertificatePNG(listExportRef.current, cert);
       }
       toast({ title: type === "pdf" ? "PDF ডাউনলোড হয়েছে" : "PNG ডাউনলোড হয়েছে" });
     } catch (err) {
@@ -187,18 +258,20 @@ const CertificateManager: React.FC = () => {
     );
   });
 
+  const isEn = form.language === "en";
+
   return (
     <div className="space-y-8">
-      {/* Quick Issue Form */}
+      {/* Issue Form + Live Preview */}
       <form
         onSubmit={handleIssue}
-        className="bg-card/60 border border-gold/20 rounded-2xl p-6 space-y-4"
+        className="bg-card/60 border border-gold/20 rounded-2xl p-6 space-y-5"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-lg font-heading font-bold text-gold flex items-center gap-2">
-            <Award className="w-5 h-5" /> নতুন স্বেচ্ছাসেবক সনদ ইস্যু করুন
+            <Award className="w-5 h-5" /> নতুন স্বেচ্ছাসেবক সনদ তৈরি ও ইস্যু করুন
           </h3>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex rounded-lg border border-gold/25 overflow-hidden">
               {(
                 [
@@ -210,7 +283,7 @@ const CertificateManager: React.FC = () => {
                 <button
                   key={lang.id}
                   type="button"
-                  onClick={() => setForm(createEmptyCertificate(lang.id))}
+                  onClick={() => handleLanguageSwitch(lang.id)}
                   className={`px-2.5 py-1 text-xs font-bold transition-colors ${
                     (form.language || "bilingual") === lang.id
                       ? "bg-gold text-primary-foreground"
@@ -221,11 +294,21 @@ const CertificateManager: React.FC = () => {
                 </button>
               ))}
             </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setShowLivePreview((v) => !v)}
+              className="border-gold/25 text-gold text-xs h-7"
+            >
+              {showLivePreview ? <EyeOff className="w-3.5 h-3.5 mr-1" /> : <Eye className="w-3.5 h-3.5 mr-1" />}
+              {showLivePreview ? "প্রিভিউ লুকান" : "লাইভ প্রিভিউ"}
+            </Button>
             <Link
               to="/certificates"
               className="text-xs text-gold hover:underline inline-flex items-center gap-1 font-semibold"
             >
-              লাইভ প্রিভিউ পোর্টাল খুলুন <ExternalLink className="w-3.5 h-3.5" />
+              পাবলিক যাচাই পেজ <ExternalLink className="w-3.5 h-3.5" />
             </Link>
           </div>
         </div>
@@ -261,17 +344,18 @@ const CertificateManager: React.FC = () => {
           </div>
           <div>
             <Label className="text-xs text-cream/80">দায়িত্ব / পদবী *</Label>
-            <select
+            <Input
+              list="admin-cert-roles"
               value={form.role_title}
               onChange={(e) => setForm({ ...form, role_title: e.target.value })}
-              className="w-full mt-1 h-10 px-3 rounded-md bg-background border border-input text-sm"
-            >
-              {(form.language === "en" ? VOLUNTEER_ROLE_PRESETS_EN : VOLUNTEER_ROLE_PRESETS).map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
+              className="mt-1"
+              required
+            />
+            <datalist id="admin-cert-roles">
+              {(isEn ? VOLUNTEER_ROLE_PRESETS_EN : VOLUNTEER_ROLE_PRESETS).map((r) => (
+                <option key={r} value={r} />
               ))}
-            </select>
+            </datalist>
           </div>
           <div>
             <Label className="text-xs text-cream/80">অনুষ্ঠান *</Label>
@@ -283,7 +367,7 @@ const CertificateManager: React.FC = () => {
               required
             />
             <datalist id="admin-cert-events">
-              {(form.language === "en" ? EVENT_PRESETS_EN : EVENT_PRESETS).map((ev) => (
+              {(isEn ? EVENT_PRESETS_EN : EVENT_PRESETS).map((ev) => (
                 <option key={ev} value={ev} />
               ))}
             </datalist>
@@ -337,20 +421,78 @@ const CertificateManager: React.FC = () => {
               className="mt-1"
             />
           </div>
+          <div className="md:col-span-2">
+            <Label className="text-xs text-cream/80">স্বাক্ষরকারীর নাম</Label>
+            <Input
+              value={form.signatory_name}
+              onChange={(e) => setForm({ ...form, signatory_name: e.target.value })}
+              className="mt-1 text-xs"
+            />
+          </div>
+          <div>
+            <Label className="text-xs text-cream/80">স্বাক্ষরকারীর পদবী</Label>
+            <Input
+              value={form.signatory_title}
+              onChange={(e) => setForm({ ...form, signatory_title: e.target.value })}
+              className="mt-1 text-xs"
+            />
+          </div>
         </div>
 
-        <Button
-          type="submit"
-          disabled={saving}
-          className="bg-gold-gradient text-primary-foreground font-bold"
-        >
-          {saving ? (
-            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-          ) : (
-            <Plus className="w-4 h-4 mr-2" />
+        {/* Live Certificate Preview inside Admin */}
+        {showLivePreview && (
+          <div className="max-w-3xl mx-auto pt-2">
+            <CertificatePreviewFrame certificate={form} exportRef={previewExportRef} />
+          </div>
+        )}
+
+        <div className="flex flex-wrap gap-3 pt-1">
+          <Button
+            type="submit"
+            disabled={saving}
+            className="bg-gold-gradient text-primary-foreground font-bold"
+          >
+            {saving ? (
+              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+            ) : (
+              <Plus className="w-4 h-4 mr-2" />
+            )}
+            ডাটাবেসে অফিসিয়াল সনদ ইস্যু করুন
+          </Button>
+
+          {showLivePreview && (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={draftExporting !== null}
+                onClick={() => handleDraftExport("pdf")}
+                className="border-gold/30 text-gold"
+              >
+                {draftExporting === "pdf" ? (
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4 mr-2" />
+                )}
+                PDF ডাউনলোড
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={draftExporting !== null}
+                onClick={() => handleDraftExport("png")}
+                className="border-gold/30 text-gold"
+              >
+                {draftExporting === "png" ? (
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                ) : (
+                  <FileImage className="w-4 h-4 mr-2" />
+                )}
+                PNG ডাউনলোড
+              </Button>
+            </>
           )}
-          অফিসিয়াল সনদ ইস্যু করুন
-        </Button>
+        </div>
       </form>
 
       {/* Issued Certificates List */}
@@ -482,7 +624,7 @@ const CertificateManager: React.FC = () => {
         )}
       </div>
 
-      {/* Off-screen export template */}
+      {/* Off-screen export template for list downloads */}
       {exportCert && (
         <div
           aria-hidden="true"
@@ -494,7 +636,7 @@ const CertificateManager: React.FC = () => {
             zIndex: -1000,
           }}
         >
-          <VolunteerCertificateTemplate ref={exportRef} certificate={exportCert} />
+          <VolunteerCertificateTemplate ref={listExportRef} certificate={exportCert} />
         </div>
       )}
     </div>
